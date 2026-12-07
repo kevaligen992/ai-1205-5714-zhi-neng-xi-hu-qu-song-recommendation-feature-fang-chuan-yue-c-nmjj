@@ -35,7 +35,10 @@
 | 空集与零正样本安全评测 | 某商圈/时段空桶或全负样本导致评估除零；直觉处理易导致：直接 `tp / positives` 或分箱计数除零抛出 `ZeroDivisionError` | 显式区分 `EMPTY_BUCKET`/`ZERO_POSITIVE_BUCKET`/`ALL_POSITIVE_BUCKET` 并返回空集诊断码 | `src/laundry_route_feats/turnaround_drift_watch/drift_monitor.py:122` | `tests/test_turnaround_drift_watch.py::TestTurnaroundDriftWatch::test_zero_positive_and_all_positive_slices_safe` |
 | 置信度校准与分布外拒识 | 工厂遥测超时或 3.3 倍过载 OOD 触发 0.99 误判；直觉处理易导致：未校准 Logit 直接输出 0.99 置信度并沿用陈旧/异常负荷 | 温度缩放校准（降低 ECE）+ 超时/马氏距离 OOD 拒识并切换商圈历史画像 | `src/laundry_route_feats/zone_history_fallback/zone_fallback.py:93` | `tests/test_zone_history_fallback.py::TestZoneHistoryFallback::test_ood_overload_surge_triggers_damped_confidence_and_fallback` |
 | 单条与拼批推理结果一致性 | 短长不一的取件槽位序列混拼批后特征改变；直觉处理易导致：未掩码补齐零值稀释均值或跨样本批归一化污染单条结果 | 逐样本 `valid_mask` 严格屏蔽补齐位并按有效槽位数归一化 | `src/laundry_route_feats/dispatch_feat_builder/batch_compiler.py:64` | `tests/test_dispatch_feat_builder.py::TestDispatchFeatBuilder::test_batch_1_vs_batch_8_padded_invariance_within_1e6` |
-| 版本与参数变更缓存自动失效 | 算子世代或权重参数更新后继续复用旧特征缓存；直觉处理易导致：仅按 `plant_id` 查缓存导致参数升级后特征与线上错位 | 缓存键绑定 `(generation_id, config_hash, upstream_digest)`，推进世代时跨 M2/M4/M6 级联失效 | `src/laundry_route_feats/pipeline.py:100` | `tests/test_pipeline_e2e.py::TestPipelineE2E::test_generation_advance_propagates_cache_invalidation_across_modules` |
+| 版本与参数变更缓存自动失效 | 算子世代或权重参数更新后继续复用旧特征缓存；直觉处理易导致：仅按 `plant_id` 查缓存导致参数升级后特征与线上错位 | 缓存键绑定 `(generation_id, config_hash, upstream_digest)`，推进世代时跨 M2/M4/M6 级联失效 | `src/laundry_route_feats/pipeline.py:128` | `tests/test_pipeline_e2e.py::TestPipelineE2E::test_generation_advance_propagates_cache_invalidation_across_modules` |
+| 换版交接与可交付范围裁定 | 新世代 `effective_from` 切入旧窗口时，整批等新规就绪会拖住仍可按旧规派单的订单，拆开补发又易认错已派订单 | 换版入口将旧世代窗口截断至 `effective_from` 保持激活；同批订单按各自派单时刻解析生效世代分别编译，批次收据记录 `generation_usage` 与 `deferred_requests` | `src/laundry_route_feats/plant_schema_catalog/catalog_wal.py:216` `src/laundry_route_feats/pipeline.py:302` | `tests/test_generation_handoff.py::TestGenerationHandoff::test_cross_effective_moment_batch_scores_each_order_with_dispatch_time_version` |
+| 换版与编译并发的收据门卫 | 换版提交与收据入账之间存在窗口，并发编译可能用到未入账版本 | 仅换版收据（`generation_seed`/`generation_advance`）已入账的 `(generation_id, version)` 可派单，未入账版本订单以 `SWITCH_RECEIPT_PENDING` 延迟交付 | `src/laundry_route_feats/pipeline.py:302` | `tests/test_generation_handoff.py::TestGenerationHandoff::test_unposted_switch_receipt_defers_new_version_requests` |
+| 换版中断恢复与幂等重试 | 换版中断后重试若重新提交会重复推进版本、丢失原收据 | 换版入口按相同载荷幂等回放确定性收据 `rcpt_switch_{generation_id}_v{version}`，中断后补齐传播与入账，版本不重复推进 | `src/laundry_route_feats/pipeline.py:225` | `tests/test_generation_handoff.py::TestGenerationHandoff::test_interrupted_switch_recovery_replays_without_advancing_version` |
 
 ## 4. 核心不变式与一致性约束
 
@@ -43,6 +46,7 @@
 - 防穿越不变量：修改任意 `signoff_ts >= obs_ts` 或 `order_ts >= obs_ts` 的样本标签，因果窗口与 OOF 特征输出逐位不变。
 - 批不变性：`batch=1` 单条编译与 `batch=8` 混合长度补齐批编译输出 8 维特征向量最大绝对误差 `< 1e-6`。
 - 世代传播不变量：每次算子世代推进均强制使旧世代在 M2、M4、M6 的 SQLite 缓存失活并生成可追溯收据。
+- 换版交接不变量：旧世代窗口在 `effective_from` 处截断保持激活，同批订单各按派单时刻生效版本编译；换版收据未入账的版本不得派单；相同载荷的换版重试幂等回放且不重复推进版本。
 
 ## 5. 运行边界与非目标范围
 

@@ -17,9 +17,29 @@ from laundry_route_feats.plant_schema_catalog.contracts import OperatorGeneratio
 class LaundryFeatReceiptService:
     """Records cross-module cache invalidations, anti-leakage audits, and parity manifests."""
 
+    #: Receipt detail events proving a generation version was switched in through the
+    #: version-switch entry point and is therefore allowed to score dispatch orders.
+    SWITCH_RECEIPT_EVENTS: tuple[str, ...] = ("generation_seed", "generation_advance")
+
     def __init__(self, store: LaundrySQLiteStore, state_dir: str | Path | None = None) -> None:
         self.store = store
         self.repo = ReceiptStoreRepository(store, state_dir=state_dir)
+
+    @staticmethod
+    def switch_receipt_id(generation_id: str, version: int) -> str:
+        """Deterministic receipt id for a generation switch, stable across retries."""
+        return f"rcpt_switch_{generation_id}_v{int(version)}"
+
+    def get_switch_receipt(self, generation_id: str, version: int) -> LaundryFeatureReceipt | None:
+        """Return the posted switch receipt for (generation_id, version), or None."""
+        for receipt in self.repo.find_receipts_for_generation(generation_id, version):
+            if str(receipt.details.get("event")) in self.SWITCH_RECEIPT_EVENTS:
+                return receipt
+        return None
+
+    def has_switch_receipt(self, generation_id: str, version: int) -> bool:
+        """True iff the switch receipt for (generation_id, version) has been posted."""
+        return self.get_switch_receipt(generation_id, version) is not None
 
     def record_receipt(
         self,

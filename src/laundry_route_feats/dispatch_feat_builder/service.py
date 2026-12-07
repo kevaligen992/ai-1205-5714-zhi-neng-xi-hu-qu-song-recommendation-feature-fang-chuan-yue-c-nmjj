@@ -95,6 +95,11 @@ class DispatchFeatBuilderService:
             keep_config_hash=active_generation.config_hash,
         )
 
+    def invalidate_cache_except(self, generations: Sequence[OperatorGenerationSpec]) -> int:
+        """Invalidate cached dispatch batches not bound to any still-active generation."""
+        keep = tuple((g.generation_id, g.config_hash) for g in generations)
+        return self.store.invalidate_module_cache_except(MODULE_NAME, keep)
+
     def count_valid_cache(self) -> int:
         """Return count of currently valid cached dispatch batches."""
         return self.store.count_valid_cache_entries(MODULE_NAME)

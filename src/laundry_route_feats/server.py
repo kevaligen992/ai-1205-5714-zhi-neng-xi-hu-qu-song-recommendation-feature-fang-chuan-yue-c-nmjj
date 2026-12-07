@@ -165,7 +165,6 @@ class LaundryRouteApp:
             if verb == "POST" and path == "/api/v1/laundry/dispatch/compile":
                 if "items" in body:
                     obs_ts = int(body.get("obs_ts", 1733400000))
-                    gen = self.pipeline.catalog.resolve_at(obs_ts)
                     items = [
                         DispatchFeatureInput(
                             request_id=str(it["request_id"]),
@@ -186,12 +185,12 @@ class LaundryRouteApp:
                         )
                         for it in body["items"]
                     ]
-                    batch = self.pipeline.builder.compile_batch(items, gen)
-                    parity = self.pipeline.builder.verify_batch_invariance(items, gen)
-                    return 200, {
-                        "compiled_batch": batch.to_dict(),
-                        "batch_parity": parity.to_dict(),
-                    }
+                    res = self.pipeline.compile_dispatch_items(
+                        items,
+                        obs_ts=obs_ts,
+                        use_cache=bool(body.get("use_cache", True)),
+                    )
+                    return 200, res
 
                 res = self.pipeline.run_dispatch_batch(
                     telemetry_payload=body.get("telemetry"),

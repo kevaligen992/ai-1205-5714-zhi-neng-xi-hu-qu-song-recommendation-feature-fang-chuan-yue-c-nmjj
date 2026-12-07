@@ -24,6 +24,13 @@ class PlantSchemaCatalogService:
         self.policy = policy or DEFAULT_POLICY
         self.repo = CatalogWALRepository(store)
 
+    @staticmethod
+    def default_upstream_digest(generation_id: str, params: dict[str, Any], committed_at: int) -> str:
+        """Deterministic upstream digest used when the caller does not supply one."""
+        return stable_config_hash(
+            {"generation_id": generation_id, "params": params, "committed_at": committed_at}
+        )
+
     def ensure_seeded(self, committed_at: int = 1733390000) -> OperatorGenerationSpec:
         """Initialize the default operator generation if the catalog is empty."""
         return self.repo.ensure_default_generation(self.policy["default_generation"], committed_at)
@@ -31,6 +38,14 @@ class PlantSchemaCatalogService:
     def get_active_generation(self) -> OperatorGenerationSpec:
         """Return the currently active operator generation."""
         return self.repo.get_active()
+
+    def find_generation(self, generation_id: str) -> OperatorGenerationSpec | None:
+        """Return the generation registered under generation_id, or None when absent."""
+        return self.repo.get_by_id(generation_id)
+
+    def find_generation_by_version(self, version: int) -> OperatorGenerationSpec | None:
+        """Return the generation committed with the given catalog version, or None."""
+        return self.repo.get_by_version(version)
 
     def resolve_at(self, obs_ts: int) -> OperatorGenerationSpec:
         """Resolve the unique active generation covering obs_ts under [effective_from, effective_to)."""
@@ -49,9 +64,7 @@ class PlantSchemaCatalogService:
         retire_previous: bool = True,
     ) -> GenerationAdvanceResult:
         """Commit a new operator generation with optimistic locking and window overlap checks."""
-        digest = upstream_digest or stable_config_hash(
-            {"generation_id": generation_id, "params": params, "committed_at": committed_at}
-        )
+        digest = upstream_digest or self.default_upstream_digest(generation_id, params, committed_at)
         req = GenerationPublishRequest(
             generation_id=generation_id,
             expected_version=expected_version,

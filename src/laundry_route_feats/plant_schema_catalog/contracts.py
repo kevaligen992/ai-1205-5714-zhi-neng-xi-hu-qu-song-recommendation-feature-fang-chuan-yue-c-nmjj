@@ -78,6 +78,8 @@ class GenerationAdvanceResult:
     previous_version: int
     active_generation: OperatorGenerationSpec
     cache_invalidation_required: bool
+    handoff_truncated: bool = False
+    previous_effective_to: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -85,4 +87,6 @@ class GenerationAdvanceResult:
             "previous_version": self.previous_version,
             "active_generation": self.active_generation.to_dict(),
             "cache_invalidation_required": self.cache_invalidation_required,
+            "handoff_truncated": self.handoff_truncated,
+            "previous_effective_to": self.previous_effective_to,
         }

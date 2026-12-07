@@ -52,5 +52,8 @@
 
 ## 2. 跨模块状态传播与只读降级
 
-- 当 `plant_schema_catalog` 通过 `advance_generation_and_propagate` 推进算子世代时，显式失效 `washer_load_encoder`、`turnaround_drift_watch` 与 `dispatch_feat_builder` 中旧世代及旧 `config_hash` 的 SQLite 缓存条目，并在 `laundry_feat_receipt` 写入不可变收据与原子 JSON 清单。
+- 当 `plant_schema_catalog` 通过 `advance_generation_and_propagate` 推进算子世代时，显式失效 `washer_load_encoder`、`turnaround_drift_watch` 与 `dispatch_feat_builder` 中不再属于任何激活世代的 SQLite 缓存条目，并在 `laundry_feat_receipt` 写入不可变收据与原子 JSON 清单。
+- 换版交接：新世代 `effective_from` 切入旧世代窗口时，旧世代窗口截断至 `effective_from` 并保持激活（而非直接退役），使生效时刻之前的订单仍可按旧规派单；同批订单各自按派单时刻 `obs_ts` 解析生效世代编译派单得分。
+- 派单收据门卫：仅当某 `(generation_id, version)` 的换版收据（`generation_seed` / `generation_advance` 事件）已入账时，该版本才可用于派单；未入账版本的订单由系统裁定延迟交付（`SWITCH_RECEIPT_PENDING`），批次收据记录 `generation_usage` 与 `deferred_requests` 以界定可交付范围。
+- 换版入口幂等：以相同载荷重试已提交的换版将回放同一张确定性换版收据（`rcpt_switch_{generation_id}_v{version}`），世代版本不重复推进；换版中断后重试会补齐传播与收据入账。
 - 当宿主机工作目录以只读模式挂载时，`core.laundry_db.resolve_writable_state_dir` 自动回退至系统临时目录，保证 SQLite WAL 与收据 JSON 正常写入。

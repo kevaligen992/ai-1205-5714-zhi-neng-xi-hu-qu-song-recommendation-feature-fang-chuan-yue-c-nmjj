@@ -205,11 +205,29 @@ class CatalogWALRepository:
                 )
 
             next_version = current_version + 1
+            handoff_truncated = False
+            previous_effective_to: int | None = None
             if retire_previous:
-                conn.execute(
-                    "UPDATE operator_generations SET status = 'retired', updated_at = ? WHERE generation_id = ?",
-                    (req.committed_at, previous_gen_id),
-                )
+                prev_row = conn.execute(
+                    "SELECT effective_from, effective_to FROM operator_generations WHERE generation_id = ?",
+                    (previous_gen_id,),
+                ).fetchone()
+                if prev_row is not None and req.effective_from > int(prev_row["effective_from"]):
+                    # Handoff: keep the previous generation active for orders dispatched
+                    # before the new effective moment by truncating its half-open window
+                    # at req.effective_from instead of retiring it outright.
+                    truncated_to = min(int(prev_row["effective_to"]), req.effective_from)
+                    conn.execute(
+                        "UPDATE operator_generations SET effective_to = ?, updated_at = ? WHERE generation_id = ?",
+                        (truncated_to, req.committed_at, previous_gen_id),
+                    )
+                    handoff_truncated = truncated_to < int(prev_row["effective_to"])
+                    previous_effective_to = truncated_to
+                else:
+                    conn.execute(
+                        "UPDATE operator_generations SET status = 'retired', updated_at = ? WHERE generation_id = ?",
+                        (req.committed_at, previous_gen_id),
+                    )
 
             conn.execute(
                 """
@@ -266,7 +284,27 @@ class CatalogWALRepository:
                     new_spec.generation_id != previous_gen_id
                     or new_spec.config_hash != str(cursor_row["active_config_hash"])
                 ),
+                handoff_truncated=handoff_truncated,
+                previous_effective_to=previous_effective_to,
             )
+
+    def get_by_id(self, generation_id: str) -> OperatorGenerationSpec | None:
+        """Return the generation row for generation_id, or None when absent."""
+        with self.store.readonly() as conn:
+            row = conn.execute(
+                "SELECT * FROM operator_generations WHERE generation_id = ?",
+                (generation_id,),
+            ).fetchone()
+            return _row_to_spec(row) if row is not None else None
+
+    def get_by_version(self, version: int) -> OperatorGenerationSpec | None:
+        """Return the generation row committed with the given catalog version, or None."""
+        with self.store.readonly() as conn:
+            row = conn.execute(
+                "SELECT * FROM operator_generations WHERE version = ? ORDER BY updated_at DESC",
+                (int(version),),
+            ).fetchone()
+            return _row_to_spec(row) if row is not None else None
 
     def get_active(self) -> OperatorGenerationSpec:
         with self.store.readonly() as conn:

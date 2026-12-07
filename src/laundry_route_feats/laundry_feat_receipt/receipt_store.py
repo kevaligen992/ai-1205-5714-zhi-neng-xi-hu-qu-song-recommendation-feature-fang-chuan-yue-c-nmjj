@@ -144,6 +144,23 @@ class ReceiptStoreRepository:
                 )
             return _row_to_receipt(row)
 
+    def find_receipts_for_generation(
+        self,
+        generation_id: str,
+        version: int,
+    ) -> list[LaundryFeatureReceipt]:
+        """Return all receipts recorded for a (generation_id, version) pair, oldest first."""
+        with self.store.readonly() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM laundry_feat_receipts
+                WHERE generation_id = ? AND version = ?
+                ORDER BY created_at ASC, receipt_id ASC
+                """,
+                (generation_id, int(version)),
+            ).fetchall()
+            return [_row_to_receipt(r) for r in rows]
+
     def list_receipts(self, limit: int = 20) -> list[LaundryFeatureReceipt]:
         with self.store.readonly() as conn:
             rows = conn.execute(

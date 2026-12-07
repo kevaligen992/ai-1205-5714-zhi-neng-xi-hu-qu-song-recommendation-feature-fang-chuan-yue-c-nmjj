@@ -9,7 +9,7 @@ import sqlite3
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 DEFAULT_POLICY: dict[str, Any] = {
     "service": "laundry_route_feats",
@@ -284,6 +284,36 @@ class LaundrySQLiteStore:
                       AND (generation_id != ? OR config_hash != ?)
                     """,
                     (module_name, keep_generation_id, keep_config_hash or ""),
+                )
+            return int(cur.rowcount)
+
+    def invalidate_module_cache_except(
+        self,
+        module_name: str,
+        keep_pairs: Sequence[tuple[str, str]],
+    ) -> int:
+        """Mark valid cache entries invalid unless (generation_id, config_hash) is in keep_pairs."""
+        pairs = [(str(gen_id), str(cfg)) for gen_id, cfg in keep_pairs]
+        with self.transaction() as conn:
+            if not pairs:
+                cur = conn.execute(
+                    "UPDATE module_feature_cache SET valid = 0 WHERE module_name = ? AND valid = 1",
+                    (module_name,),
+                )
+            else:
+                keep_clause = " OR ".join("(generation_id = ? AND config_hash = ?)" for _ in pairs)
+                params: list[Any] = [module_name]
+                for gen_id, cfg in pairs:
+                    params.extend([gen_id, cfg])
+                cur = conn.execute(
+                    f"""
+                    UPDATE module_feature_cache
+                    SET valid = 0
+                    WHERE module_name = ?
+                      AND valid = 1
+                      AND NOT ({keep_clause})
+                    """,
+                    params,
                 )
             return int(cur.rowcount)
 
